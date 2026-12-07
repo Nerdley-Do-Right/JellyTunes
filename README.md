@@ -1,3 +1,4 @@
+![JellyTunes Icon](newicon.png)
 # JellyTunes
 
 A Jellyfin music player for 32-bit iOS.
