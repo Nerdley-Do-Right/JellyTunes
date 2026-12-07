@@ -3,6 +3,6 @@ Name: JellyTunes
 Version: 1.0.0
 Architecture: iphoneos-arm
 Description: iOS 6-style Finamp-inspired Jellyfin music player for iOS 7 (32-bit)
-Maintainer: luked
-Author: luked
+Maintainer: Nerdley Do-Right
+Author: Nerdley Do-Right
 Section: Multimedia
