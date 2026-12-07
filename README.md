@@ -1,4 +1,6 @@
-![JellyTunes Icon](newicon.png)
+<p align="center">
+  <img src="newicon.png" alt="JellyTunes Icon" width="128" height="128" />
+</p>
 # JellyTunes
 
 A Jellyfin music player for 32-bit iOS.
