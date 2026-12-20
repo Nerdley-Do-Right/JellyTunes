@@ -175,7 +175,7 @@
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:20.0];
     req.HTTPMethod = method;
-    [req setValue:[self authorizationHeaderValue] forHTTPHeaderField:@"X-Emby-Authorization"];
+    [req setValue:[self authorizationHeaderValue] forHTTPHeaderField:@"Authorization"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
     if (bodyObject) {
