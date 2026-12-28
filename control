@@ -1,6 +1,6 @@
 Package: com.nerdleydoright.evertunes
 Name: JellyTunes
-Version: 1.0.0
+Version: 1.0.1
 Architecture: iphoneos-arm
 Description: iOS 6-style Finamp-inspired Jellyfin music player for iOS 7 (32-bit)
 Maintainer: Nerdley Do-Right
