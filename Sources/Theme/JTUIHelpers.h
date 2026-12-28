@@ -11,6 +11,8 @@
                             bottomColor:(UIColor *)bottomColor
                                  height:(CGFloat)height;
 
++ (UIImage *)glossyRainbowBarImageWithHeight:(CGFloat)height darkOverlay:(CGFloat)darkOverlay;
+
 + (void)applyThemeToNavigationBar:(UINavigationBar *)navBar;
 
 + (void)applyThemeToTabBar:(UITabBar *)tabBar;
@@ -18,6 +20,7 @@
 + (void)applyThemeToTableView:(UITableView *)tableView;
 
 + (void)styleCell:(UITableViewCell *)cell;
++ (void)styleCell:(UITableViewCell *)cell enabled:(BOOL)enabled;
 
 + (UIView *)headerViewWithTitle:(NSString *)title forTableView:(UITableView *)tableView;
 

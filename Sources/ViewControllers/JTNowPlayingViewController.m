@@ -103,6 +103,7 @@
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UIButton *shuffleButton;
 @property (nonatomic, strong) UIButton *repeatButton;
+@property (nonatomic, strong) UIButton *favoriteButton;
 @property (nonatomic, strong) UIButton *downloadButton;
 @end
 
@@ -175,26 +176,35 @@
     self.remainingLabel.backgroundColor = [UIColor clearColor];
     [self.view addSubview:self.remainingLabel];
 
-    self.prevButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:theme.miniPlayerTopColor bottomColor:theme.miniPlayerBottomColor];
+    UIColor *prevTop = theme.isRainbowTheme ? [UIColor colorWithRed:0.66 green:0.11 blue:0.27 alpha:1.0] : theme.miniPlayerTopColor;
+    UIColor *prevBot = theme.isRainbowTheme ? [UIColor colorWithRed:0.39 green:0.05 blue:0.15 alpha:1.0] : theme.miniPlayerBottomColor;
+    UIColor *playTop = theme.isRainbowTheme ? [UIColor colorWithRed:0.84 green:0.14 blue:0.35 alpha:1.0] : theme.navBarTopColor;
+    UIColor *playBot = theme.isRainbowTheme ? [UIColor colorWithRed:0.51 green:0.07 blue:0.21 alpha:1.0] : theme.navBarBottomColor;
+    UIColor *nextTop = theme.isRainbowTheme ? [UIColor colorWithRed:0.08 green:0.52 blue:0.36 alpha:1.0] : theme.miniPlayerTopColor;
+    UIColor *nextBot = theme.isRainbowTheme ? [UIColor colorWithRed:0.04 green:0.30 blue:0.21 alpha:1.0] : theme.miniPlayerBottomColor;
+
+    self.prevButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:prevTop bottomColor:prevBot];
     [self.prevButton setImage:[JTUIHelpers playerIconNamed:@"prev" color:[UIColor whiteColor]] forState:UIControlStateNormal];
     [self.prevButton addTarget:self action:@selector(prevTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.prevButton];
 
-    self.playPauseButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:theme.navBarTopColor bottomColor:theme.navBarBottomColor];
+    self.playPauseButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:playTop bottomColor:playBot];
     [self.playPauseButton setImage:[JTUIHelpers playerIconNamed:@"play" color:[UIColor whiteColor]] forState:UIControlStateNormal];
     [self.playPauseButton addTarget:self action:@selector(playPauseTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.playPauseButton];
 
-    self.nextButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:theme.miniPlayerTopColor bottomColor:theme.miniPlayerBottomColor];
+    self.nextButton = [JTUIHelpers makeGlossyButtonWithTitle:nil topColor:nextTop bottomColor:nextBot];
     [self.nextButton setImage:[JTUIHelpers playerIconNamed:@"next" color:[UIColor whiteColor]] forState:UIControlStateNormal];
     [self.nextButton addTarget:self action:@selector(nextTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.nextButton];
 
     self.shuffleButton = [self makeSmallToggleButtonWithTitle:@"Shuffle" action:@selector(shuffleTapped)];
     self.repeatButton  = [self makeSmallToggleButtonWithTitle:@"Repeat: Off" action:@selector(repeatTapped)];
+    self.favoriteButton = [self makeSmallToggleButtonWithTitle:@"Favorite" action:@selector(favoriteTapped)];
     self.downloadButton = [self makeSmallToggleButtonWithTitle:@"Download" action:@selector(downloadTapped)];
     [self.view addSubview:self.shuffleButton];
     [self.view addSubview:self.repeatButton];
+    [self.view addSubview:self.favoriteButton];
     [self.view addSubview:self.downloadButton];
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshAll) name:JTAudioPlayerStateDidChangeNotification object:nil];
@@ -234,10 +244,12 @@
 
     CGFloat smallH = 30.0;
     CGFloat smallY = h - 12.0 - smallH;
-    CGFloat smallW = floor((contentW - 16.0) / 3.0);
+    CGFloat gapSmall = 6.0;
+    CGFloat smallW = floor((contentW - gapSmall * 3.0) / 4.0);
     self.shuffleButton.frame  = CGRectMake(cx, smallY, smallW, smallH);
-    self.repeatButton.frame   = CGRectMake(cx + smallW + 8.0, smallY, smallW, smallH);
-    self.downloadButton.frame = CGRectMake(cx + (smallW + 8.0) * 2.0, smallY, smallW, smallH);
+    self.repeatButton.frame   = CGRectMake(cx + (smallW + gapSmall), smallY, smallW, smallH);
+    self.favoriteButton.frame = CGRectMake(cx + (smallW + gapSmall) * 2.0, smallY, smallW, smallH);
+    self.downloadButton.frame = CGRectMake(cx + (smallW + gapSmall) * 3.0, smallY, smallW, smallH);
 
     CGFloat playH = 42.0;
     CGFloat transportY = smallY - 10.0 - playH;
@@ -320,15 +332,26 @@
     [self.repeatButton setTitle:repTitle forState:UIControlStateNormal];
     [self.repeatButton setTitleColor:(player.repeatMode != JTRepeatModeOff ? theme.accentColor : theme.primaryTextColor) forState:UIControlStateNormal];
 
+    BOOL isFav = track.isFavorite || [[JTJellyfinClient sharedClient] isLocalFavoriteItemId:track.itemId];
+    [self.favoriteButton setTitle:(isFav ? @"★ Fav" : @"☆ Fav") forState:UIControlStateNormal];
+    [self.favoriteButton setTitleColor:(isFav ? theme.accentColor : theme.primaryTextColor) forState:UIControlStateNormal];
+
     JTDownloadManager *dm = [JTDownloadManager sharedManager];
+    BOOL isOffline = [JTSettings sharedSettings].offlineMode;
     if ([dm isTrackDownloaded:track.itemId]) {
-        [self.downloadButton setTitle:@"Downloaded" forState:UIControlStateNormal];
+        [self.downloadButton setTitle:@"Offline" forState:UIControlStateNormal];
         [self.downloadButton setTitleColor:theme.accentColor forState:UIControlStateNormal];
+        self.downloadButton.enabled = YES;
+        self.downloadButton.alpha = 1.0;
     } else if ([dm isTrackDownloading:track.itemId]) {
         [self.downloadButton setTitle:@"Saving..." forState:UIControlStateNormal];
+        self.downloadButton.enabled = NO;
+        self.downloadButton.alpha = 0.7;
     } else {
         [self.downloadButton setTitle:@"Download" forState:UIControlStateNormal];
-        [self.downloadButton setTitleColor:theme.primaryTextColor forState:UIControlStateNormal];
+        [self.downloadButton setTitleColor:(isOffline ? [UIColor grayColor] : theme.primaryTextColor) forState:UIControlStateNormal];
+        self.downloadButton.enabled = !isOffline;
+        self.downloadButton.alpha = isOffline ? 0.5 : 1.0;
     }
 
     if ([JTSettings sharedSettings].showAlbumArt) {
@@ -386,9 +409,21 @@
     [self refreshAll];
 }
 
-- (void)downloadTapped {
+- (void)favoriteTapped {
     JTTrack *track = [JTAudioPlayer sharedPlayer].currentTrack;
     if (!track) return;
+    BOOL newVal = !(track.isFavorite || [[JTJellyfinClient sharedClient] isLocalFavoriteItemId:track.itemId]);
+    track.isFavorite = newVal;
+    [self refreshAll];
+    __weak typeof(self) weakSelf = self;
+    [[JTJellyfinClient sharedClient] setFavorite:newVal forItemId:track.itemId completion:^(BOOL success, NSError *error) {
+        [weakSelf refreshAll];
+    }];
+}
+
+- (void)downloadTapped {
+    JTTrack *track = [JTAudioPlayer sharedPlayer].currentTrack;
+    if (!track || [JTSettings sharedSettings].offlineMode) return;
     [[JTDownloadManager sharedManager] downloadTrack:track];
 }
 

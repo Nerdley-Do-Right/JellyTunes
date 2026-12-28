@@ -7,6 +7,7 @@
 @property (nonatomic, copy) NSString *artist;
 @property (nonatomic, copy) NSString *imageTag;
 @property (nonatomic, assign) NSInteger year;
+@property (nonatomic, assign) BOOL isFavorite;
 
 + (instancetype)albumFromJSON:(NSDictionary *)json;
 

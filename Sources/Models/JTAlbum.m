@@ -29,6 +29,11 @@
         album.imageTag = imageTags[@"Primary"];
     }
 
+    NSDictionary *userData = json[@"UserData"];
+    if ([userData isKindOfClass:[NSDictionary class]] && [userData[@"IsFavorite"] respondsToSelector:@selector(boolValue)]) {
+        album.isFavorite = [userData[@"IsFavorite"] boolValue];
+    }
+
     return album;
 }
 

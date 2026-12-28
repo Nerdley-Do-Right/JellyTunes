@@ -34,6 +34,8 @@
     [coder encodeObject:self.imageTag forKey:@"imageTag"];
     [coder encodeInteger:self.trackCount forKey:@"trackCount"];
     [coder encodeDouble:self.durationSeconds forKey:@"durationSeconds"];
+    [coder encodeBool:self.isLocal forKey:@"isLocal"];
+    [coder encodeBool:self.isPublic forKey:@"isPublic"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
@@ -44,6 +46,8 @@
         _imageTag = [coder decodeObjectForKey:@"imageTag"];
         _trackCount = [coder decodeIntegerForKey:@"trackCount"];
         _durationSeconds = [coder decodeDoubleForKey:@"durationSeconds"];
+        _isLocal = [coder decodeBoolForKey:@"isLocal"];
+        _isPublic = [coder decodeBoolForKey:@"isPublic"];
     }
     return self;
 }

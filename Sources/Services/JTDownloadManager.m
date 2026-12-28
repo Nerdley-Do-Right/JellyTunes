@@ -1,5 +1,6 @@
 #import "JTDownloadManager.h"
 #import "JTJellyfinClient.h"
+#import "JTImageCache.h"
 #import "JTSettings.h"
 #import "JTLogger.h"
 
@@ -81,6 +82,7 @@ NSString * const JTDownloadsProgressNotification  = @"JTDownloadsProgressNotific
 @property (nonatomic, strong) NSMutableDictionary *tracksById;
 @property (nonatomic, strong) NSMutableDictionary *filenamesById;
 @property (nonatomic, strong) NSMutableDictionary *activeTasksById;
+@property (nonatomic, strong) dispatch_queue_t indexQueue;
 @end
 
 @implementation JTDownloadManager
@@ -105,6 +107,7 @@ NSString * const JTDownloadsProgressNotification  = @"JTDownloadsProgressNotific
                                                         error:nil];
         _indexPath = [_downloadsDir stringByAppendingPathComponent:@"index.dat"];
         _activeTasksById = [NSMutableDictionary dictionary];
+        _indexQueue = dispatch_queue_create("com.nerdleydoright.evertunes.dlindex", DISPATCH_QUEUE_SERIAL);
         [self loadIndex];
     }
     return self;
@@ -122,11 +125,16 @@ NSString * const JTDownloadsProgressNotification  = @"JTDownloadsProgressNotific
 }
 
 - (void)saveIndex {
-    NSDictionary *payload = @{
-        @"tracks": self.tracksById ?: @{},
-        @"files": self.filenamesById ?: @{}
-    };
-    [NSKeyedArchiver archiveRootObject:payload toFile:self.indexPath];
+    NSDictionary *tracksCopy = [self.tracksById copy] ?: @{};
+    NSDictionary *filesCopy = [self.filenamesById copy] ?: @{};
+    NSString *path = [self.indexPath copy];
+    dispatch_async(self.indexQueue, ^{
+        NSDictionary *payload = @{
+            @"tracks": tracksCopy,
+            @"files": filesCopy
+        };
+        [NSKeyedArchiver archiveRootObject:payload toFile:path];
+    });
 }
 
 - (void)notifyUpdate {
@@ -232,6 +240,10 @@ NSString * const JTDownloadsProgressNotification  = @"JTDownloadsProgressNotific
                     weakSelf.tracksById[t.track.itemId] = t.track;
                     weakSelf.filenamesById[t.track.itemId] = t.filename;
                     [weakSelf saveIndex];
+                }
+                [[JTImageCache sharedCache] cacheOfflineArtworkForItemId:[t.track artworkItemId]];
+                if (t.track.itemId.length > 0 && ![t.track.itemId isEqualToString:[t.track artworkItemId]]) {
+                    [[JTImageCache sharedCache] cacheOfflineArtworkForItemId:t.track.itemId];
                 }
                 JTLogInfo(@"Download", @"Saved offline track: %@", t.track.title);
             } else {

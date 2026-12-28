@@ -16,6 +16,7 @@
 @property (nonatomic, assign) NSInteger trackNumber;
 @property (nonatomic, assign) NSInteger discNumber;
 @property (nonatomic, assign) NSInteger bitrate;
+@property (nonatomic, assign) BOOL isFavorite;
 
 + (instancetype)trackFromJSON:(NSDictionary *)json;
 
