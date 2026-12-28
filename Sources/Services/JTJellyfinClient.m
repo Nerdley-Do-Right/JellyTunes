@@ -208,13 +208,9 @@ NSString * const JTAuthSessionExpiredNotification = @"JTAuthSessionExpiredNotifi
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:20.0];
     req.HTTPMethod = method;
-    BOOL isAuthCall = [path hasPrefix:@"/Users/AuthenticateByName"];
+    BOOL isAuthCall = [path hasSuffix:@"/Users/AuthenticateByName"];
     NSString *authHeader = [self authorizationHeaderValueIncludingToken:!isAuthCall];
     [req setValue:authHeader forHTTPHeaderField:@"Authorization"];
-    [req setValue:authHeader forHTTPHeaderField:@"X-Emby-Authorization"];
-    if (!isAuthCall && [JTSettings sharedSettings].accessToken.length > 0) {
-        [req setValue:[self sanitizedASCIIHeaderValue:[JTSettings sharedSettings].accessToken] forHTTPHeaderField:@"X-Emby-Token"];
-    }
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
     if (bodyObject) {
