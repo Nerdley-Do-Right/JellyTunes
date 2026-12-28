@@ -1,5 +1,6 @@
 #import "JTAppDelegate.h"
 #import "JTSettings.h"
+#import "JTJellyfinClient.h"
 #import "JTAudioPlayer.h"
 #import "JTTheme.h"
 #import "JTUIHelpers.h"
@@ -97,6 +98,11 @@
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self becomeFirstResponder];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleSessionExpired)
+                                                 name:JTAuthSessionExpiredNotification
+                                               object:nil];
+
     if ([[JTSettings sharedSettings] isLoggedIn]) {
         [self showMainInterface];
     } else {
@@ -113,6 +119,17 @@
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {
     [[JTAudioPlayer sharedPlayer] handleRemoteControlEvent:event];
+}
+
+- (void)handleSessionExpired {
+    UINavigationController *nav = (UINavigationController *)self.window.rootViewController;
+    if ([nav isKindOfClass:[UINavigationController class]] &&
+        [nav.topViewController isKindOfClass:[JTLoginViewController class]]) {
+        return;
+    }
+    [self showLoginInterface];
+    [JTUIHelpers showAlertWithTitle:@"Session Expired"
+                            message:@"Your Jellyfin session expired (HTTP 401). Please sign in again."];
 }
 
 - (void)showLoginInterface {

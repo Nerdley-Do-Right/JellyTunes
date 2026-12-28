@@ -72,6 +72,11 @@
         track.imageTag = json[@"AlbumPrimaryImageTag"];
     }
 
+    NSDictionary *userData = json[@"UserData"];
+    if ([userData isKindOfClass:[NSDictionary class]] && [userData[@"IsFavorite"] respondsToSelector:@selector(boolValue)]) {
+        track.isFavorite = [userData[@"IsFavorite"] boolValue];
+    }
+
     return track;
 }
 
@@ -129,6 +134,7 @@
     [coder encodeInteger:self.trackNumber forKey:@"trackNumber"];
     [coder encodeInteger:self.discNumber forKey:@"discNumber"];
     [coder encodeInteger:self.bitrate forKey:@"bitrate"];
+    [coder encodeBool:self.isFavorite forKey:@"isFavorite"];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
@@ -148,6 +154,7 @@
         _trackNumber = [coder decodeIntegerForKey:@"trackNumber"];
         _discNumber = [coder decodeIntegerForKey:@"discNumber"];
         _bitrate = [coder decodeIntegerForKey:@"bitrate"];
+        _isFavorite = [coder decodeBoolForKey:@"isFavorite"];
     }
     return self;
 }

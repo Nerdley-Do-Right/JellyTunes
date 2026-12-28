@@ -17,6 +17,7 @@ NSString * const JTAudioPlayerQueueDidChangeNotification    = @"JTAudioPlayerQue
 @property (nonatomic, strong) id timeObserver;
 @property (nonatomic, strong) JTHTTPSAudioResourceLoader *resourceLoader;
 @property (nonatomic, strong) dispatch_queue_t loaderQueue;
+@property (nonatomic, strong) dispatch_queue_t nowPlayingQueue;
 
 @property (nonatomic, strong) NSMutableArray *activeQueue;
 @property (nonatomic, strong) NSArray *originalQueue;
@@ -43,6 +44,7 @@ NSString * const JTAudioPlayerQueueDidChangeNotification    = @"JTAudioPlayerQue
         _activeQueue = [NSMutableArray array];
         _currentIndex = -1;
         _loaderQueue = dispatch_queue_create("com.nerdleydoright.evertunes.resourceloader", DISPATCH_QUEUE_SERIAL);
+        _nowPlayingQueue = dispatch_queue_create("com.nerdleydoright.evertunes.nowplaying", DISPATCH_QUEUE_SERIAL);
         [self configureAudioSession];
 
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -238,7 +240,6 @@ NSString * const JTAudioPlayerQueueDidChangeNotification    = @"JTAudioPlayerQue
         [[NSNotificationCenter defaultCenter] postNotificationName:JTAudioPlayerProgressDidChangeNotification object:weakSelf];
     }];
 
-    [self configureAudioSession];
     [self.player play];
     self.isPlaying = YES;
 
@@ -266,7 +267,6 @@ NSString * const JTAudioPlayerQueueDidChangeNotification    = @"JTAudioPlayerQue
 
 - (void)play {
     if (!self.player || !self.currentTrack) return;
-    [self configureAudioSession];
     [self.player play];
     self.isPlaying = YES;
     [self updateNowPlayingInfo];
@@ -402,19 +402,28 @@ NSString * const JTAudioPlayerQueueDidChangeNotification    = @"JTAudioPlayerQue
         return;
     }
 
-    NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    info[MPMediaItemPropertyTitle] = track.title ?: @"Unknown Track";
-    info[MPMediaItemPropertyArtist] = track.artist ?: @"Unknown Artist";
-    info[MPMediaItemPropertyAlbumTitle] = track.album ?: @"";
-    info[MPMediaItemPropertyPlaybackDuration] = @(self.duration);
-    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(self.currentTime);
-    info[MPNowPlayingInfoPropertyPlaybackRate] = @(self.isPlaying ? 1.0 : 0.0);
+    NSTimeInterval dur = self.duration;
+    NSTimeInterval cur = self.currentTime;
+    BOOL playing = self.isPlaying;
+    UIImage *artImg = self.currentArtwork;
 
-    if (self.currentArtwork) {
-        MPMediaItemArtwork *art = [[MPMediaItemArtwork alloc] initWithImage:self.currentArtwork];
-        info[MPMediaItemPropertyArtwork] = art;
-    }
-    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+    dispatch_async(self.nowPlayingQueue, ^{
+        NSMutableDictionary *info = [NSMutableDictionary dictionary];
+        info[MPMediaItemPropertyTitle] = track.title ?: @"Unknown Track";
+        info[MPMediaItemPropertyArtist] = track.artist ?: @"Unknown Artist";
+        info[MPMediaItemPropertyAlbumTitle] = track.album ?: @"";
+        info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(cur);
+        info[MPNowPlayingInfoPropertyPlaybackRate] = @(playing ? 1.0 : 0.0);
+
+        if (artImg) {
+            MPMediaItemArtwork *art = [[MPMediaItemArtwork alloc] initWithImage:artImg];
+            info[MPMediaItemPropertyArtwork] = art;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+        });
+    });
 }
 
 - (void)handleRemoteControlEvent:(UIEvent *)event {

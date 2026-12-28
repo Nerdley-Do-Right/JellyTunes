@@ -43,19 +43,61 @@
     return [img resizableImageWithCapInsets:UIEdgeInsetsMake(2, 0, 2, 0)];
 }
 
++ (UIImage *)glossyRainbowBarImageWithHeight:(CGFloat)height darkOverlay:(CGFloat)darkOverlay {
+    CGSize size = CGSizeMake(320.0, height);
+    UIGraphicsBeginImageContextWithOptions(size, YES, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+
+    NSArray *colors = @[
+        (__bridge id)[UIColor colorWithRed:0.68 green:0.09 blue:0.24 alpha:1.0].CGColor,
+        (__bridge id)[UIColor colorWithRed:0.74 green:0.32 blue:0.08 alpha:1.0].CGColor,
+        (__bridge id)[UIColor colorWithRed:0.07 green:0.52 blue:0.32 alpha:1.0].CGColor,
+        (__bridge id)[UIColor colorWithRed:0.10 green:0.32 blue:0.72 alpha:1.0].CGColor,
+        (__bridge id)[UIColor colorWithRed:0.46 green:0.13 blue:0.66 alpha:1.0].CGColor
+    ];
+    CGFloat locations[] = {0.0, 0.24, 0.50, 0.76, 1.0};
+    CGGradientRef rainbow = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
+    CGContextDrawLinearGradient(ctx, rainbow, CGPointMake(0, 0), CGPointMake(size.width, 0), 0);
+    CGGradientRelease(rainbow);
+
+    NSArray *shade = @[
+        (__bridge id)[UIColor colorWithWhite:0.0 alpha:darkOverlay * 0.55].CGColor,
+        (__bridge id)[UIColor colorWithWhite:0.0 alpha:darkOverlay].CGColor
+    ];
+    CGFloat shadeLocs[] = {0.0, 1.0};
+    CGGradientRef shadeGrad = CGGradientCreateWithColors(space, (__bridge CFArrayRef)shade, shadeLocs);
+    CGContextDrawLinearGradient(ctx, shadeGrad, CGPointMake(0, 0), CGPointMake(0, height), 0);
+    CGGradientRelease(shadeGrad);
+
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1.0 alpha:0.14].CGColor);
+    CGContextFillRect(ctx, CGRectMake(0, 0, size.width, height * 0.46));
+
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1.0 alpha:0.28].CGColor);
+    CGContextFillRect(ctx, CGRectMake(0, 0, size.width, 1.0));
+
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.0 alpha:0.45].CGColor);
+    CGContextFillRect(ctx, CGRectMake(0, height - 1.0, size.width, 1.0));
+
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    CGColorSpaceRelease(space);
+    UIGraphicsEndImageContext();
+    return [img resizableImageWithCapInsets:UIEdgeInsetsMake(2, 0, 2, 0)];
+}
+
 + (void)applyThemeToNavigationBar:(UINavigationBar *)navBar {
     if (!navBar) return;
     JTTheme *theme = [JTTheme currentTheme];
     navBar.tintColor = theme.navBarBottomColor;
 
-    UIImage *bg = [self glossyBarImageWithTopColor:theme.navBarTopColor
-                                       bottomColor:theme.navBarBottomColor
-                                            height:44.0];
+    UIImage *bg = theme.isRainbowTheme
+        ? [self glossyRainbowBarImageWithHeight:44.0 darkOverlay:0.28]
+        : [self glossyBarImageWithTopColor:theme.navBarTopColor bottomColor:theme.navBarBottomColor height:44.0];
     [navBar setBackgroundImage:bg forBarMetrics:UIBarMetricsDefault];
 
     navBar.titleTextAttributes = @{
         UITextAttributeTextColor: theme.navBarTextColor,
-        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0.0 alpha:0.5],
+        UITextAttributeTextShadowColor: [UIColor colorWithWhite:0.0 alpha:0.65],
         UITextAttributeTextShadowOffset: [NSValue valueWithUIOffset:UIOffsetMake(0, -1)],
         UITextAttributeFont: [UIFont boldSystemFontOfSize:18.0]
     };
@@ -66,9 +108,9 @@
     JTTheme *theme = [JTTheme currentTheme];
     tabBar.selectedImageTintColor = theme.tabBarTintColor;
 
-    UIImage *bg = [self glossyBarImageWithTopColor:theme.tabBarTopColor
-                                       bottomColor:theme.tabBarBottomColor
-                                            height:49.0];
+    UIImage *bg = theme.isRainbowTheme
+        ? [self glossyRainbowBarImageWithHeight:49.0 darkOverlay:0.52]
+        : [self glossyBarImageWithTopColor:theme.tabBarTopColor bottomColor:theme.tabBarBottomColor height:49.0];
     [tabBar setBackgroundImage:bg];
 }
 
@@ -81,14 +123,31 @@
 }
 
 + (void)styleCell:(UITableViewCell *)cell {
+    [self styleCell:cell enabled:YES];
+}
+
++ (void)styleCell:(UITableViewCell *)cell enabled:(BOOL)enabled {
     if (!cell) return;
     JTTheme *theme = [JTTheme currentTheme];
     cell.backgroundColor = theme.cellBackgroundColor;
     cell.contentView.backgroundColor = [UIColor clearColor];
     cell.textLabel.backgroundColor = [UIColor clearColor];
     cell.detailTextLabel.backgroundColor = [UIColor clearColor];
-    cell.textLabel.textColor = theme.primaryTextColor;
-    cell.detailTextLabel.textColor = theme.secondaryTextColor;
+    if (enabled) {
+        cell.textLabel.textColor = theme.primaryTextColor;
+        cell.detailTextLabel.textColor = theme.secondaryTextColor;
+        cell.textLabel.alpha = 1.0;
+        cell.detailTextLabel.alpha = 1.0;
+        cell.imageView.alpha = 1.0;
+        cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+    } else {
+        cell.textLabel.textColor = [UIColor grayColor];
+        cell.detailTextLabel.textColor = [UIColor lightGrayColor];
+        cell.textLabel.alpha = 0.55;
+        cell.detailTextLabel.alpha = 0.55;
+        cell.imageView.alpha = 0.4;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
 }
 
 + (UIView *)headerViewWithTitle:(NSString *)title forTableView:(UITableView *)tableView {

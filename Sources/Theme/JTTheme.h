@@ -22,6 +22,7 @@
 @property (nonatomic, strong) UIColor *miniPlayerBottomColor;
 
 @property (nonatomic, assign) BOOL isDarkTheme;
+@property (nonatomic, assign) BOOL isRainbowTheme;
 
 + (instancetype)currentTheme;
 

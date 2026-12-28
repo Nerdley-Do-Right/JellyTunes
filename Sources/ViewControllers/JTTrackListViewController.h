@@ -3,7 +3,8 @@
 typedef NS_ENUM(NSInteger, JTTrackListSourceType) {
     JTTrackListSourceAlbum = 0,
     JTTrackListSourceArtist = 1,
-    JTTrackListSourcePlaylist = 2
+    JTTrackListSourcePlaylist = 2,
+    JTTrackListSourceLocalPlaylist = 3
 };
 
 @interface JTTrackListViewController : UITableViewController

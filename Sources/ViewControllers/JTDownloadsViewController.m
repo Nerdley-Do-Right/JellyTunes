@@ -138,7 +138,19 @@
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ • %@ • %@", track.artist, track.album, [track formattedDuration]];
 
     if ([JTSettings sharedSettings].showAlbumArt) {
-        cell.imageView.image = [[JTImageCache sharedCache] cachedImageForItemId:[track artworkItemId] maxWidth:100];
+        NSString *artId = [track artworkItemId];
+        UIImage *cached = [[JTImageCache sharedCache] cachedImageForItemId:artId maxWidth:100];
+        cell.imageView.image = cached;
+        if (!cached) {
+            __weak UITableView *weakTV = tableView;
+            [[JTImageCache sharedCache] loadImageForItemId:artId maxWidth:100 completion:^(UIImage *image) {
+                UITableViewCell *visible = [weakTV cellForRowAtIndexPath:indexPath];
+                if (visible && image) {
+                    visible.imageView.image = image;
+                    [visible setNeedsLayout];
+                }
+            }];
+        }
     } else {
         cell.imageView.image = nil;
     }

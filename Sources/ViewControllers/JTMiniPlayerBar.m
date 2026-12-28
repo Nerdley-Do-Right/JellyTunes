@@ -109,9 +109,12 @@
 
 - (void)applyTheme {
     JTTheme *theme = [JTTheme currentTheme];
-    self.bgView.image = [JTUIHelpers glossyBarImageWithTopColor:theme.miniPlayerTopColor
-                                                    bottomColor:theme.miniPlayerBottomColor
-                                                         height:self.bounds.size.height > 0 ? self.bounds.size.height : 48.0];
+    CGFloat h = self.bounds.size.height > 0 ? self.bounds.size.height : 48.0;
+    self.bgView.image = theme.isRainbowTheme
+        ? [JTUIHelpers glossyRainbowBarImageWithHeight:h darkOverlay:0.42]
+        : [JTUIHelpers glossyBarImageWithTopColor:theme.miniPlayerTopColor
+                                       bottomColor:theme.miniPlayerBottomColor
+                                            height:h];
 }
 
 - (void)refreshFromPlayer {

@@ -33,7 +33,7 @@ JellyTunes_FILES = \
 	Sources/ViewControllers/JTSettingsViewController.m \
 	Sources/ViewControllers/JTErrorConsoleViewController.m
 
-JellyTunes_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia MediaPlayer Security
+JellyTunes_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia MediaPlayer Security SystemConfiguration
 JellyTunes_CFLAGS = -fobjc-arc -isysroot $(SYSROOT) -ISources -ISources/Models -ISources/Services -ISources/Theme -ISources/ViewControllers
 JellyTunes_LDFLAGS = -isysroot $(SYSROOT)
 

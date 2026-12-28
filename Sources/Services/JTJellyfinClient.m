@@ -2,6 +2,9 @@
 #import "JTSettings.h"
 #import "JTLogger.h"
 #import <UIKit/UIKit.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+
+NSString * const JTAuthSessionExpiredNotification = @"JTAuthSessionExpiredNotification";
 
 #pragma mark - JTURLConnectionOperation (iOS 6 NSURLConnection wrapper with TLS Trust)
 
@@ -151,18 +154,48 @@
     return (__bridge_transfer NSString *)escaped ?: @"";
 }
 
-- (NSString *)authorizationHeaderValue {
+- (NSString *)sanitizedASCIIHeaderValue:(NSString *)raw {
+    if (raw.length == 0) return @"";
+    NSString *s = raw;
+    s = [s stringByReplacingOccurrencesOfString:@"\u2018" withString:@"'"];
+    s = [s stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
+    s = [s stringByReplacingOccurrencesOfString:@"\u201C" withString:@""];
+    s = [s stringByReplacingOccurrencesOfString:@"\u201D" withString:@""];
+    s = [s stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+    s = [s stringByReplacingOccurrencesOfString:@"\\" withString:@""];
+    s = [s stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:[NSLocale currentLocale]];
+
+    NSMutableString *ascii = [NSMutableString stringWithCapacity:s.length];
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c >= 0x20 && c <= 0x7E) {
+            [ascii appendFormat:@"%C", c];
+        }
+    }
+    return [ascii stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+- (NSString *)authorizationHeaderValueIncludingToken:(BOOL)includeToken {
     JTSettings *s = [JTSettings sharedSettings];
-    NSString *deviceName = [[UIDevice currentDevice].name stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+    NSString *deviceName = [self sanitizedASCIIHeaderValue:[UIDevice currentDevice].name];
     if (deviceName.length == 0) deviceName = @"iOS Device";
+    NSString *deviceId = [self sanitizedASCIIHeaderValue:s.deviceId];
+    if (deviceId.length == 0) deviceId = @"JellyTunes-iOS";
 
     NSString *header = [NSString stringWithFormat:
                         @"MediaBrowser Client=\"JellyTunes\", Device=\"%@\", DeviceId=\"%@\", Version=\"1.0.0\"",
-                        deviceName, s.deviceId];
-    if (s.accessToken.length > 0) {
-        header = [header stringByAppendingFormat:@", Token=\"%@\"", s.accessToken];
+                        deviceName, deviceId];
+    if (includeToken && s.accessToken.length > 0) {
+        NSString *token = [self sanitizedASCIIHeaderValue:s.accessToken];
+        if (token.length > 0) {
+            header = [header stringByAppendingFormat:@", Token=\"%@\"", token];
+        }
     }
     return header;
+}
+
+- (NSString *)authorizationHeaderValue {
+    return [self authorizationHeaderValueIncludingToken:YES];
 }
 
 - (NSMutableURLRequest *)requestWithMethod:(NSString *)method
@@ -175,7 +208,13 @@
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:20.0];
     req.HTTPMethod = method;
-    [req setValue:[self authorizationHeaderValue] forHTTPHeaderField:@"X-Emby-Authorization"];
+    BOOL isAuthCall = [path hasPrefix:@"/Users/AuthenticateByName"];
+    NSString *authHeader = [self authorizationHeaderValueIncludingToken:!isAuthCall];
+    [req setValue:authHeader forHTTPHeaderField:@"Authorization"];
+    [req setValue:authHeader forHTTPHeaderField:@"X-Emby-Authorization"];
+    if (!isAuthCall && [JTSettings sharedSettings].accessToken.length > 0) {
+        [req setValue:[self sanitizedASCIIHeaderValue:[JTSettings sharedSettings].accessToken] forHTTPHeaderField:@"X-Emby-Token"];
+    }
     [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
     if (bodyObject) {
@@ -218,21 +257,34 @@
 
         id parsed = nil;
         NSError *jsonError = nil;
-        if (data.length > 0) {
-            parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-            if (jsonError) {
-                [[JTLogger sharedLogger] logError:jsonError component:@"JSON" context:request.URL.path];
-            }
-        }
-
         if (statusCode < 200 || statusCode >= 300) {
+            if (data.length > 0) {
+                parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            }
             NSString *msg = [NSString stringWithFormat:@"Server returned HTTP %ld", (long)statusCode];
             JTLogError(@"HTTP", @"%@ for %@", msg, request.URL.path);
+
+            BOOL isAuthCall = [request.URL.path hasSuffix:@"/Users/AuthenticateByName"];
+            if (statusCode == 401 && !isAuthCall && [JTSettings sharedSettings].accessToken.length > 0) {
+                JTLogError(@"Auth", @"Session expired or revoked (HTTP 401). Clearing saved session.");
+                [[JTSettings sharedSettings] clearSession];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [[NSNotificationCenter defaultCenter] postNotificationName:JTAuthSessionExpiredNotification object:nil];
+                });
+            }
+
             NSError *httpErr = [NSError errorWithDomain:@"JellyTunesHTTP"
                                                    code:statusCode
                                                userInfo:@{NSLocalizedDescriptionKey: msg}];
             if (completion) completion(parsed, statusCode, httpErr);
             return;
+        }
+
+        if (data.length > 0) {
+            parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+            if (jsonError) {
+                [[JTLogger sharedLogger] logError:jsonError component:@"JSON" context:request.URL.path];
+            }
         }
 
         if (completion) completion(parsed, statusCode, jsonError);
@@ -466,11 +518,19 @@
 - (void)createPlaylistWithName:(NSString *)name
                       trackIds:(NSArray *)trackIds
                     completion:(void (^)(JTPlaylist *playlist, NSError *error))completion {
+    [self createPlaylistWithName:name isPublic:NO trackIds:trackIds completion:completion];
+}
+
+- (void)createPlaylistWithName:(NSString *)name
+                      isPublic:(BOOL)isPublic
+                      trackIds:(NSArray *)trackIds
+                    completion:(void (^)(JTPlaylist *playlist, NSError *error))completion {
     NSString *userId = [JTSettings sharedSettings].userId;
     NSMutableDictionary *body = [NSMutableDictionary dictionaryWithDictionary:@{
         @"Name": name ?: @"New Playlist",
         @"UserId": userId ?: @"",
-        @"MediaType": @"Audio"
+        @"MediaType": @"Audio",
+        @"IsPublic": @(isPublic)
     }];
     if (trackIds.count > 0) {
         body[@"Ids"] = trackIds;
@@ -486,9 +546,25 @@
         if ([json isKindOfClass:[NSDictionary class]]) {
             pl.itemId = json[@"Id"] ?: @"";
             pl.name = name;
+            pl.isPublic = isPublic;
             pl.trackCount = trackIds.count;
         }
         if (completion) completion(pl, nil);
+    }];
+}
+
+- (void)renamePlaylistId:(NSString *)playlistId
+                 newName:(NSString *)newName
+              completion:(void (^)(BOOL success, NSError *error))completion {
+    if (playlistId.length == 0 || newName.length == 0) {
+        if (completion) completion(NO, nil);
+        return;
+    }
+    NSString *path = [NSString stringWithFormat:@"/Playlists/%@", [self percentEncode:playlistId]];
+    NSDictionary *body = @{ @"Name": newName };
+    NSURLRequest *req = [self requestWithMethod:@"POST" path:path baseURL:nil jsonBody:body];
+    [self performJSONRequest:req allowOfflineFallback:NO completion:^(id json, NSInteger statusCode, NSError *error) {
+        if (completion) completion(error == nil, error);
     }];
 }
 
@@ -526,6 +602,281 @@
     [self performJSONRequest:req allowOfflineFallback:NO completion:^(id json, NSInteger statusCode, NSError *error) {
         if (completion) completion(error == nil, error);
     }];
+}
+
+- (void)movePlaylistItemId:(NSString *)playlistItemId
+              inPlaylistId:(NSString *)playlistId
+                   toIndex:(NSInteger)newIndex
+                completion:(void (^)(BOOL success, NSError *error))completion {
+    if (playlistItemId.length == 0 || playlistId.length == 0) {
+        if (completion) completion(NO, nil);
+        return;
+    }
+    NSString *path = [NSString stringWithFormat:@"/Playlists/%@/Items/%@/Move/%ld",
+                      [self percentEncode:playlistId],
+                      [self percentEncode:playlistItemId],
+                      (long)MAX(0, newIndex)];
+    NSURLRequest *req = [self requestWithMethod:@"POST" path:path baseURL:nil jsonBody:nil];
+    [self performJSONRequest:req allowOfflineFallback:NO completion:^(id json, NSInteger statusCode, NSError *error) {
+        if (completion) completion(error == nil, error);
+    }];
+}
+
+#pragma mark - Local Playlists
+
+- (NSString *)localPlaylistsPath {
+    NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return [[docs objectAtIndex:0] stringByAppendingPathComponent:@"local_playlists.dat"];
+}
+
+- (NSMutableDictionary *)loadLocalPlaylistsStore {
+    NSDictionary *raw = [NSKeyedUnarchiver unarchiveObjectWithFile:[self localPlaylistsPath]];
+    if ([raw isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *store = [NSMutableDictionary dictionary];
+        store[@"playlists"] = [raw[@"playlists"] mutableCopy] ?: [NSMutableArray array];
+        store[@"tracks"] = [raw[@"tracks"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        return store;
+    }
+    return [NSMutableDictionary dictionaryWithDictionary:@{
+        @"playlists": [NSMutableArray array],
+        @"tracks": [NSMutableDictionary dictionary]
+    }];
+}
+
+- (void)saveLocalPlaylistsStore:(NSDictionary *)store {
+    [NSKeyedArchiver archiveRootObject:store toFile:[self localPlaylistsPath]];
+}
+
+- (NSArray *)localPlaylists {
+    @synchronized (self) {
+        NSDictionary *store = [self loadLocalPlaylistsStore];
+        return [store[@"playlists"] copy] ?: @[];
+    }
+}
+
+- (JTPlaylist *)createLocalPlaylistWithName:(NSString *)name tracks:(NSArray *)tracks {
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        NSMutableArray *list = store[@"playlists"];
+        NSMutableDictionary *tracksMap = store[@"tracks"];
+
+        JTPlaylist *pl = [[JTPlaylist alloc] init];
+        pl.itemId = [NSString stringWithFormat:@"local-%@", [[NSUUID UUID] UUIDString]];
+        pl.name = name.length > 0 ? name : @"Local Playlist";
+        pl.isLocal = YES;
+        pl.trackCount = tracks.count;
+
+        [list addObject:pl];
+        tracksMap[pl.itemId] = [tracks mutableCopy] ?: [NSMutableArray array];
+        [self saveLocalPlaylistsStore:store];
+        return pl;
+    }
+}
+
+- (void)renameLocalPlaylistId:(NSString *)playlistId newName:(NSString *)newName {
+    if (playlistId.length == 0 || newName.length == 0) return;
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        for (JTPlaylist *pl in store[@"playlists"]) {
+            if ([pl.itemId isEqualToString:playlistId]) {
+                pl.name = newName;
+                break;
+            }
+        }
+        [self saveLocalPlaylistsStore:store];
+    }
+}
+
+- (void)deleteLocalPlaylistId:(NSString *)playlistId {
+    if (playlistId.length == 0) return;
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        NSMutableArray *list = store[@"playlists"];
+        for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--) {
+            JTPlaylist *pl = list[i];
+            if ([pl.itemId isEqualToString:playlistId]) {
+                [list removeObjectAtIndex:i];
+            }
+        }
+        [store[@"tracks"] removeObjectForKey:playlistId];
+        [self saveLocalPlaylistsStore:store];
+    }
+}
+
+- (NSArray *)tracksForLocalPlaylistId:(NSString *)playlistId {
+    if (playlistId.length == 0) return @[];
+    @synchronized (self) {
+        NSDictionary *store = [self loadLocalPlaylistsStore];
+        NSArray *arr = store[@"tracks"][playlistId];
+        return [arr copy] ?: @[];
+    }
+}
+
+- (void)addTracks:(NSArray *)tracks toLocalPlaylistId:(NSString *)playlistId {
+    if (tracks.count == 0 || playlistId.length == 0) return;
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        NSMutableArray *arr = [store[@"tracks"][playlistId] mutableCopy] ?: [NSMutableArray array];
+        [arr addObjectsFromArray:tracks];
+        store[@"tracks"][playlistId] = arr;
+        for (JTPlaylist *pl in store[@"playlists"]) {
+            if ([pl.itemId isEqualToString:playlistId]) {
+                pl.trackCount = arr.count;
+                break;
+            }
+        }
+        [self saveLocalPlaylistsStore:store];
+    }
+}
+
+- (void)removeTrackAtIndex:(NSInteger)index fromLocalPlaylistId:(NSString *)playlistId {
+    if (playlistId.length == 0) return;
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        NSMutableArray *arr = [store[@"tracks"][playlistId] mutableCopy];
+        if (!arr || index < 0 || index >= (NSInteger)arr.count) return;
+        [arr removeObjectAtIndex:index];
+        store[@"tracks"][playlistId] = arr;
+        for (JTPlaylist *pl in store[@"playlists"]) {
+            if ([pl.itemId isEqualToString:playlistId]) {
+                pl.trackCount = arr.count;
+                break;
+            }
+        }
+        [self saveLocalPlaylistsStore:store];
+    }
+}
+
+- (void)moveTrackFromIndex:(NSInteger)fromIndex toIndex:(NSInteger)toIndex inLocalPlaylistId:(NSString *)playlistId {
+    if (playlistId.length == 0) return;
+    @synchronized (self) {
+        NSMutableDictionary *store = [self loadLocalPlaylistsStore];
+        NSMutableArray *arr = [store[@"tracks"][playlistId] mutableCopy];
+        if (!arr || fromIndex < 0 || fromIndex >= (NSInteger)arr.count || toIndex < 0 || toIndex >= (NSInteger)arr.count) return;
+        id item = arr[fromIndex];
+        [arr removeObjectAtIndex:fromIndex];
+        [arr insertObject:item atIndex:toIndex];
+        store[@"tracks"][playlistId] = arr;
+        [self saveLocalPlaylistsStore:store];
+    }
+}
+
+#pragma mark - Favorites & Recommendations
+
+- (void)setLocalFavorite:(BOOL)favorite forItemId:(NSString *)itemId {
+    if (itemId.length == 0) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSMutableSet *favs = [NSMutableSet setWithArray:[ud stringArrayForKey:@"JTLocalFavorites"] ?: @[]];
+    if (favorite) {
+        [favs addObject:itemId];
+    } else {
+        [favs removeObject:itemId];
+    }
+    [ud setObject:[favs allObjects] forKey:@"JTLocalFavorites"];
+}
+
+- (BOOL)isLocalFavoriteItemId:(NSString *)itemId {
+    if (itemId.length == 0) return NO;
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"JTLocalFavorites"];
+    return [arr containsObject:itemId];
+}
+
+- (void)setFavorite:(BOOL)favorite
+          forItemId:(NSString *)itemId
+         completion:(void (^)(BOOL success, NSError *error))completion {
+    if (itemId.length == 0) {
+        if (completion) completion(NO, nil);
+        return;
+    }
+    [self setLocalFavorite:favorite forItemId:itemId];
+    if ([JTSettings sharedSettings].offlineMode) {
+        if (completion) completion(YES, nil);
+        return;
+    }
+    NSString *userId = [JTSettings sharedSettings].userId;
+    NSString *path = [NSString stringWithFormat:@"/Users/%@/FavoriteItems/%@",
+                      [self percentEncode:userId], [self percentEncode:itemId]];
+    NSURLRequest *req = [self requestWithMethod:(favorite ? @"POST" : @"DELETE") path:path baseURL:nil jsonBody:nil];
+    [self performJSONRequest:req allowOfflineFallback:NO completion:^(id json, NSInteger statusCode, NSError *error) {
+        if (completion) completion(error == nil, error);
+    }];
+}
+
+- (void)fetchFavoriteTracksWithCompletion:(void (^)(NSArray *tracks, NSError *error))completion {
+    NSString *userId = [JTSettings sharedSettings].userId;
+    NSString *path = [NSString stringWithFormat:
+                      @"/Users/%@/Items?IncludeItemTypes=Audio&Recursive=true&Filters=IsFavorite&SortBy=SortName&SortOrder=Ascending&Fields=MediaSources",
+                      [self percentEncode:userId]];
+    [self fetchTracksWithPath:path completion:completion];
+}
+
+- (void)fetchRecentlyPlayedTracksWithLimit:(NSInteger)limit completion:(void (^)(NSArray *tracks, NSError *error))completion {
+    NSString *userId = [JTSettings sharedSettings].userId;
+    NSString *path = [NSString stringWithFormat:
+                      @"/Users/%@/Items?IncludeItemTypes=Audio&Recursive=true&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Fields=MediaSources&Limit=%ld",
+                      [self percentEncode:userId], (long)(limit > 0 ? limit : 15)];
+    [self fetchTracksWithPath:path completion:completion];
+}
+
+- (void)fetchMostPlayedTracksWithLimit:(NSInteger)limit completion:(void (^)(NSArray *tracks, NSError *error))completion {
+    NSString *userId = [JTSettings sharedSettings].userId;
+    NSString *path = [NSString stringWithFormat:
+                      @"/Users/%@/Items?IncludeItemTypes=Audio&Recursive=true&Filters=IsPlayed&SortBy=PlayCount&SortOrder=Descending&Fields=MediaSources&Limit=%ld",
+                      [self percentEncode:userId], (long)(limit > 0 ? limit : 15)];
+    [self fetchTracksWithPath:path completion:completion];
+}
+
+- (void)fetchLatestAlbumsWithLimit:(NSInteger)limit completion:(void (^)(NSArray *albums, NSError *error))completion {
+    NSString *userId = [JTSettings sharedSettings].userId;
+    NSString *path = [NSString stringWithFormat:
+                      @"/Users/%@/Items?IncludeItemTypes=MusicAlbum&Recursive=true&SortBy=DateCreated&SortOrder=Descending&Fields=PrimaryImageAspectRatio,ProductionYear&Limit=%ld",
+                      [self percentEncode:userId], (long)(limit > 0 ? limit : 15)];
+    NSURLRequest *req = [self requestWithMethod:@"GET" path:path baseURL:nil jsonBody:nil];
+    [self performJSONRequest:req allowOfflineFallback:YES completion:^(id json, NSInteger statusCode, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSArray *items = [json isKindOfClass:[NSDictionary class]] ? json[@"Items"] : nil;
+        NSMutableArray *result = [NSMutableArray array];
+        if ([items isKindOfClass:[NSArray class]]) {
+            for (NSDictionary *dict in items) {
+                JTAlbum *album = [JTAlbum albumFromJSON:dict];
+                if (album) [result addObject:album];
+            }
+        }
+        if (completion) completion(result, nil);
+    }];
+}
+
+#pragma mark - Reachability
+
+- (BOOL)isServerReachable {
+    NSString *raw = [self normalizedBaseURL:[JTSettings sharedSettings].serverURL];
+    NSURL *url = [NSURL URLWithString:raw];
+    NSString *host = url.host;
+    if (host.length == 0) return NO;
+
+    SCNetworkReachabilityRef ref = SCNetworkReachabilityCreateWithName(NULL, [host UTF8String]);
+    if (!ref) return NO;
+    SCNetworkReachabilityFlags flags = 0;
+    BOOL ok = SCNetworkReachabilityGetFlags(ref, &flags);
+    CFRelease(ref);
+    if (!ok) return NO;
+
+    BOOL isReachable = (flags & kSCNetworkReachabilityFlagsReachable) != 0;
+    BOOL needsConnection = (flags & kSCNetworkReachabilityFlagsConnectionRequired) != 0;
+    return (isReachable && !needsConnection);
+}
+
+- (BOOL)detectAndUpdateOfflineMode {
+    if ([JTSettings sharedSettings].offlineMode) return YES;
+    if (![self isServerReachable]) {
+        [JTSettings sharedSettings].offlineMode = YES;
+        JTLogInfo(@"Offline", @"Network unreachable. Switched to Offline Mode.");
+        return YES;
+    }
+    return NO;
 }
 
 #pragma mark - URL Builders & Storage Stats

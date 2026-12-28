@@ -10,6 +10,8 @@
 
 - (UIImage *)cachedImageForItemId:(NSString *)itemId maxWidth:(NSInteger)maxWidth;
 
+- (void)cacheOfflineArtworkForItemId:(NSString *)itemId;
+
 - (void)clearCache;
 
 - (NSString *)formattedDiskCacheSize;

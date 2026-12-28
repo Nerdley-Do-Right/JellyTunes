@@ -5,6 +5,8 @@
 @interface JTImageCache ()
 @property (nonatomic, strong) NSCache *memoryCache;
 @property (nonatomic, copy) NSString *diskCacheDir;
+@property (nonatomic, copy) NSString *offlineArtworkDir;
+@property (nonatomic, strong) dispatch_queue_t decodeQueue;
 @end
 
 @implementation JTImageCache
@@ -22,11 +24,19 @@
     self = [super init];
     if (self) {
         _memoryCache = [[NSCache alloc] init];
-        _memoryCache.countLimit = 150;
+        _memoryCache.countLimit = 250;
+        _decodeQueue = dispatch_queue_create("com.nerdleydoright.evertunes.imagecache", DISPATCH_QUEUE_CONCURRENT);
 
         NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         _diskCacheDir = [[caches objectAtIndex:0] stringByAppendingPathComponent:@"JellyTunesArtwork"];
         [[NSFileManager defaultManager] createDirectoryAtPath:_diskCacheDir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
+
+        NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+        _offlineArtworkDir = [[[docs objectAtIndex:0] stringByAppendingPathComponent:@"Downloads"] stringByAppendingPathComponent:@"Artwork"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:_offlineArtworkDir
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:nil];
@@ -38,31 +48,26 @@
     return [NSString stringWithFormat:@"%@_%ld", itemId, (long)maxWidth];
 }
 
-- (NSString *)diskPathForKey:(NSString *)key {
+- (NSString *)safeFilenameForKey:(NSString *)key {
     NSString *safe = [[key stringByReplacingOccurrencesOfString:@"/" withString:@"_"]
                       stringByReplacingOccurrencesOfString:@":" withString:@"_"];
-    return [self.diskCacheDir stringByAppendingPathComponent:[safe stringByAppendingString:@".img"]];
+    return [safe stringByAppendingString:@".img"];
+}
+
+- (NSString *)diskPathForKey:(NSString *)key {
+    return [self.diskCacheDir stringByAppendingPathComponent:[self safeFilenameForKey:key]];
+}
+
+- (NSString *)offlinePathForKey:(NSString *)key {
+    return [self.offlineArtworkDir stringByAppendingPathComponent:[self safeFilenameForKey:key]];
 }
 
 - (UIImage *)cachedImageForItemId:(NSString *)itemId maxWidth:(NSInteger)maxWidth {
     if (![JTSettings sharedSettings].showAlbumArt || itemId.length == 0) {
         return nil;
     }
-
     NSString *key = [self cacheKeyForItemId:itemId maxWidth:maxWidth];
-    UIImage *mem = [self.memoryCache objectForKey:key];
-    if (mem) return mem;
-
-    NSString *path = [self diskPathForKey:key];
-    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
-        NSData *data = [NSData dataWithContentsOfFile:path];
-        UIImage *img = [UIImage imageWithData:data];
-        if (img) {
-            [self.memoryCache setObject:img forKey:key];
-            return img;
-        }
-    }
-    return nil;
+    return [self.memoryCache objectForKey:key];
 }
 
 - (void)loadImageForItemId:(NSString *)itemId
@@ -73,38 +78,112 @@
         return;
     }
 
-    UIImage *cached = [self cachedImageForItemId:itemId maxWidth:maxWidth];
-    if (cached) {
-        if (completion) completion(cached);
-        return;
-    }
-
-    if ([JTSettings sharedSettings].offlineMode) {
-        if (completion) completion(nil);
-        return;
-    }
-
-    NSURL *url = [[JTJellyfinClient sharedClient] artworkURLForItemId:itemId maxWidth:maxWidth];
-    if (!url) {
-        if (completion) completion(nil);
-        return;
-    }
-
     NSString *key = [self cacheKeyForItemId:itemId maxWidth:maxWidth];
-    NSString *diskPath = [self diskPathForKey:key];
+    UIImage *mem = [self.memoryCache objectForKey:key];
+    if (mem) {
+        if (completion) completion(mem);
+        return;
+    }
 
-    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20.0];
-    [[JTJellyfinClient sharedClient] startDataRequest:req completion:^(NSData *data, NSURLResponse *response, NSError *error) {
-        UIImage *img = nil;
-        if (!error && data.length > 0) {
-            img = [UIImage imageWithData:data];
+    NSString *offlinePath = [self offlinePathForKey:key];
+    NSString *diskPath = [self diskPathForKey:key];
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(self.decodeQueue, ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSData *data = nil;
+        if ([fm fileExistsAtPath:offlinePath]) {
+            data = [NSData dataWithContentsOfFile:offlinePath];
+        } else if ([fm fileExistsAtPath:diskPath]) {
+            data = [NSData dataWithContentsOfFile:diskPath];
+        }
+
+        if (data.length > 0) {
+            UIImage *img = [UIImage imageWithData:data];
             if (img) {
-                [self.memoryCache setObject:img forKey:key];
-                [data writeToFile:diskPath atomically:YES];
+                [weakSelf.memoryCache setObject:img forKey:key];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (completion) completion(img);
+                });
+                return;
             }
         }
-        if (completion) completion(img);
-    }];
+
+        if ([JTSettings sharedSettings].offlineMode) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(nil);
+            });
+            return;
+        }
+
+        NSURL *url = [[JTJellyfinClient sharedClient] artworkURLForItemId:itemId maxWidth:maxWidth];
+        if (!url) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(nil);
+            });
+            return;
+        }
+
+        NSURLRequest *req = [NSURLRequest requestWithURL:url
+                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                         timeoutInterval:20.0];
+        [[JTJellyfinClient sharedClient] startDataRequest:req completion:^(NSData *netData, NSURLResponse *response, NSError *error) {
+            if (error || netData.length == 0) {
+                if (completion) completion(nil);
+                return;
+            }
+            dispatch_async(weakSelf.decodeQueue, ^{
+                UIImage *img = [UIImage imageWithData:netData];
+                if (img) {
+                    [weakSelf.memoryCache setObject:img forKey:key];
+                    [netData writeToFile:diskPath atomically:YES];
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (completion) completion(img);
+                });
+            });
+        }];
+    });
+}
+
+- (void)cacheOfflineArtworkForItemId:(NSString *)itemId {
+    if (itemId.length == 0) return;
+    NSArray *widths = @[@(100), @(500)];
+    for (NSNumber *wNum in widths) {
+        NSInteger w = [wNum integerValue];
+        NSString *key = [self cacheKeyForItemId:itemId maxWidth:w];
+        NSString *offlinePath = [self offlinePathForKey:key];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:offlinePath]) {
+            continue;
+        }
+
+        NSString *diskPath = [self diskPathForKey:key];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:diskPath]) {
+            NSData *existing = [NSData dataWithContentsOfFile:diskPath];
+            if (existing.length > 0) {
+                [existing writeToFile:offlinePath atomically:YES];
+                continue;
+            }
+        }
+
+        NSURL *url = [[JTJellyfinClient sharedClient] artworkURLForItemId:itemId maxWidth:w];
+        if (!url) continue;
+        NSURLRequest *req = [NSURLRequest requestWithURL:url
+                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                         timeoutInterval:20.0];
+        __weak typeof(self) weakSelf = self;
+        [[JTJellyfinClient sharedClient] startDataRequest:req completion:^(NSData *data, NSURLResponse *response, NSError *error) {
+            if (!error && data.length > 0) {
+                dispatch_async(weakSelf.decodeQueue, ^{
+                    [data writeToFile:offlinePath atomically:YES];
+                    UIImage *img = [UIImage imageWithData:data];
+                    if (img) {
+                        [weakSelf.memoryCache setObject:img forKey:key];
+                    }
+                });
+            }
+        }];
+    }
 }
 
 - (void)clearCache {
@@ -119,13 +198,14 @@
 - (NSString *)formattedDiskCacheSize {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *files = [fm contentsOfDirectoryAtPath:self.diskCacheDir error:nil];
-    unsigned long long totalBytes = 0;
+    unsigned long long bytes = 0;
     for (NSString *file in files) {
         NSDictionary *attrs = [fm attributesOfItemAtPath:[self.diskCacheDir stringByAppendingPathComponent:file] error:nil];
-        totalBytes += [attrs fileSize];
+        bytes += [attrs fileSize];
     }
-    double mb = totalBytes / (1024.0 * 1024.0);
-    return [NSString stringWithFormat:@"%.1f MB", mb];
+    if (bytes < 1024) return [NSString stringWithFormat:@"%llu B", bytes];
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.1f KB", bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.1f MB", bytes / (1024.0 * 1024.0)];
 }
 
 @end
